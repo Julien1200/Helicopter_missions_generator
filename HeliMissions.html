@@ -1,0 +1,994 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Heli Mission Generator — MSFS 2020</title>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;600;700;900&family=Share+Tech+Mono&family=Barlow+Condensed:wght@300;400;600;700&display=swap" rel="stylesheet">
+<style>
+/* ═══ TOKENS ══════════════════════════════════════════════════════ */
+:root {
+  --bg0:#050a0f; --bg1:#091320; --bg2:#0e1c2e;
+  --bd:#13293d; --bd2:#1a3650;
+  --cyan:#00e5ff; --cdim:rgba(0,229,255,.1);
+  --orange:#ff6b20; --odim:rgba(255,107,32,.1);
+  --green:#39ff14; --gdim:rgba(57,255,20,.08);
+  --yellow:#ffd600; --ydim:rgba(255,214,0,.08);
+  --red:#ff2244; --txt:#b8d4e8; --dim:#3a6080; --white:#e8f4ff;
+}
+
+/* ═══ RESET ═══════════════════════════════════════════════════════ */
+*,::before,::after { margin:0; padding:0; box-sizing:border-box }
+html { font-size:14px; height:100% }
+body {
+  background:var(--bg0); color:var(--txt);
+  font-family:'Barlow Condensed',sans-serif;
+  min-height:100vh; overflow-x:hidden;
+}
+
+/* scanlines */
+body::before {
+  content:''; position:fixed; inset:0; pointer-events:none; z-index:999;
+  background:repeating-linear-gradient(0deg,transparent,transparent 2px,
+    rgba(0,0,0,.03) 2px,rgba(0,0,0,.03) 4px);
+}
+/* grid bg */
+body::after {
+  content:''; position:fixed; inset:0; pointer-events:none; z-index:0;
+  background-image:
+    linear-gradient(rgba(0,229,255,.018) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(0,229,255,.018) 1px,transparent 1px);
+  background-size:48px 48px;
+}
+
+/* ═══ APP SHELL ═══════════════════════════════════════════════════ */
+.app { position:relative; z-index:1; display:flex; flex-direction:column; min-height:100vh }
+
+/* ═══ TOPBAR ══════════════════════════════════════════════════════ */
+.topbar {
+  display:flex; align-items:center; height:48px;
+  padding:0 16px; gap:10px; flex-shrink:0;
+  border-bottom:1px solid var(--bd);
+  background:linear-gradient(180deg,rgba(0,229,255,.05) 0%,transparent 100%);
+}
+.logo {
+  font-family:'Orbitron',monospace; font-size:11px; font-weight:900;
+  letter-spacing:1px; color:var(--white); display:flex; align-items:center; gap:6px;
+  white-space:nowrap;
+}
+.logo em { color:var(--cyan); font-style:normal }
+.tb-div { width:1px; height:18px; background:var(--bd2); flex-shrink:0 }
+.tb-sub {
+  font-family:'Share Tech Mono',monospace; font-size:9px;
+  letter-spacing:2px; color:var(--dim); white-space:nowrap;
+}
+.tb-r { margin-left:auto; display:flex; gap:6px; align-items:center; flex-shrink:0 }
+
+/* badges */
+.badge {
+  display:flex; align-items:center; gap:5px; padding:3px 7px; border-radius:3px;
+  font-family:'Share Tech Mono',monospace; font-size:8px; letter-spacing:1px;
+  border:1px solid var(--bd2); color:var(--dim); transition:all .3s; white-space:nowrap;
+}
+.badge .dot { width:5px; height:5px; border-radius:50%; background:currentColor; animation:blink 1.6s ease-in-out infinite }
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:.2} }
+.badge.live-sim      { border-color:var(--green);  color:var(--green);  background:var(--gdim) }
+.badge.not-ready-sim { border-color:var(--orange); color:var(--orange); background:var(--odim) }
+.badge.demo-sim      { border-color:var(--yellow); color:var(--yellow); background:var(--ydim) }
+.badge.wx-live     { border-color:var(--cyan);   color:var(--cyan);   background:var(--cdim) }
+.badge.wx-fake     { border-color:#5a3a00;       color:var(--yellow); background:var(--ydim) }
+.badge.geo-auto    { border-color:#004d40;        color:#26a69a;       background:rgba(38,166,154,.08) }
+.badge.geo-manual  { border-color:#3a3a00;        color:#a0a000;       background:rgba(160,160,0,.07) }
+.badge.geo-none    { border-color:var(--bd);      color:var(--dim) }
+
+/* ═══ MAIN BODY — fluid 3-col ════════════════════════════════════
+   Left  : fixed 270px (controls)
+   Center: flexible, min 300px (radar + card)
+   Right : fixed 300px (briefing)
+   On screens < 1100px the right col slides under center as tabs
+═════════════════════════════════════════════════════════════════ */
+.body {
+  display:grid;
+  grid-template-columns: 270px minmax(300px,1fr) 300px;
+  grid-template-rows: 1fr;
+  flex:1;
+  min-height:0;         /* let columns scroll independently */
+}
+
+/* ═══ COLUMNS ════════════════════════════════════════════════════ */
+.col {
+  border-right:1px solid var(--bd);
+  padding:14px 12px;
+  overflow-y:auto;
+  min-width:0;           /* prevent grid blowout */
+}
+.col:last-child { border-right:none }
+
+/* section header */
+.sh {
+  font-family:'Share Tech Mono',monospace; font-size:9px; letter-spacing:3px;
+  color:var(--cyan); text-transform:uppercase;
+  padding-bottom:7px; border-bottom:1px solid var(--bd); margin-bottom:12px;
+  display:flex; align-items:center; gap:7px;
+}
+.sh::before {
+  content:''; width:4px; height:4px; background:var(--cyan);
+  border-radius:50%; box-shadow:0 0 7px var(--cyan); flex-shrink:0;
+}
+
+/* ═══ CENTER COL ═════════════════════════════════════════════════ */
+.ccol { padding:14px; display:flex; flex-direction:column; gap:12px }
+
+/* ─── radar ─── */
+.radar-wrap { background:var(--bg1); border:1px solid var(--bd); border-radius:6px; overflow:hidden }
+.rh {
+  padding:7px 12px; border-bottom:1px solid var(--bd);
+  display:flex; align-items:center; gap:8px;
+  background:rgba(0,229,255,.03);
+}
+.rh span { font-family:'Share Tech Mono',monospace; font-size:8px; letter-spacing:2px; color:var(--cyan) }
+.rh .rl  { margin-left:auto; font-size:8px; color:var(--dim); letter-spacing:1px }
+.cw { position:relative; padding-bottom:100% }
+.cw canvas { position:absolute; inset:0; width:100%; height:100% }
+
+/* ─── mission card ─── */
+.mcard { background:var(--bg1); border:1px solid var(--bd); border-radius:6px; overflow:hidden; flex-shrink:0 }
+.mc-empty {
+  padding:16px; text-align:center;
+  font-family:'Share Tech Mono',monospace; font-size:9px; color:var(--dim);
+  letter-spacing:2px; line-height:2;
+}
+.mc-body { display:none }
+.mc-body.show { display:block; animation:fadeUp .3s ease }
+@keyframes fadeUp { from{opacity:0;transform:translateY(5px)} to{opacity:1;transform:translateY(0)} }
+.mc-top {
+  display:flex; align-items:flex-start; gap:12px;
+  padding:11px 13px; border-bottom:1px solid var(--bd);
+}
+.mc-ico {
+  width:40px; height:40px; flex-shrink:0;
+  background:var(--odim); border:1px solid rgba(255,107,32,.35);
+  border-radius:5px; display:flex; align-items:center; justify-content:center; font-size:19px;
+}
+.mc-title { font-family:'Orbitron',monospace; font-size:12px; font-weight:700; color:var(--white); letter-spacing:.7px; line-height:1.2 }
+.mc-sub   { font-family:'Share Tech Mono',monospace; font-size:8px; color:var(--cyan); letter-spacing:1.5px; margin-top:3px }
+.mc-meta  { display:grid; grid-template-columns:repeat(4,1fr); gap:1px; background:var(--bd) }
+.mm       { background:var(--bg1); padding:7px 8px; text-align:center }
+.mmv      { font-family:'Orbitron',monospace; font-size:14px; font-weight:700; color:var(--white); line-height:1 }
+.mmk      { font-family:'Share Tech Mono',monospace; font-size:7px; color:var(--dim); letter-spacing:1px; margin-top:3px }
+
+/* ═══ RIGHT COL — TABS on small screens ════════════════════════ */
+/* Tab nav — hidden on wide screens */
+.tab-nav { display:none }
+
+.tab-pane { display:none }
+.tab-pane.active { display:block }
+
+/* ─── briefing content ─── */
+.bdesc {
+  background:var(--bg2); border:1px solid var(--bd); border-radius:4px;
+  padding:10px 12px; font-size:13px; line-height:1.65; margin-bottom:12px; min-height:50px;
+}
+.bdesc.empty { color:var(--dim); font-style:italic; font-size:11px }
+
+.objlist { list-style:none }
+.objli {
+  display:flex; align-items:flex-start; gap:9px; padding:6px 0;
+  border-bottom:1px solid rgba(19,41,61,.7); font-size:13px;
+}
+.objli:last-child { border-bottom:none }
+.onum { font-family:'Share Tech Mono',monospace; font-size:8px; color:var(--orange); flex-shrink:0; padding-top:2px }
+
+/* ─── weather ─── */
+.wx-src {
+  display:inline-flex; align-items:center; gap:5px; padding:3px 8px; border-radius:3px;
+  font-family:'Share Tech Mono',monospace; font-size:8px; letter-spacing:1px; margin-bottom:7px;
+}
+.wx-src.live { color:var(--cyan); background:var(--cdim); border:1px solid rgba(0,229,255,.25) }
+.wx-src.fake { color:var(--yellow); background:var(--ydim); border:1px solid rgba(255,214,0,.3) }
+
+.condgrid { display:grid; grid-template-columns:1fr 1fr; gap:5px }
+.cpill {
+  font-family:'Share Tech Mono',monospace; font-size:9px; padding:5px 8px;
+  border-radius:3px; letter-spacing:.5px; border:1px solid var(--bd2); color:var(--dim);
+  display:flex; gap:5px; align-items:center;
+}
+.cpill.wx   { border-color:#1a3c5a; color:#5aa0d0 }
+.cpill.wind { border-color:#1a3a4a; color:#4a8090 }
+.cpill.time { border-color:#2a2a1a; color:#a09050 }
+.cpill.vis  { border-color:#2a1a3a; color:#9060c0 }
+
+/* ─── geo strip ─── */
+.geo-strip {
+  margin-top:10px; padding:7px 10px; border:1px solid var(--bd); border-radius:4px;
+  font-family:'Share Tech Mono',monospace; font-size:9px; color:var(--dim);
+  letter-spacing:.5px; line-height:1.9; display:none;
+}
+.geo-strip.overpass { border-color:rgba(38,166,154,.35); color:#26a69a; background:rgba(38,166,154,.05) }
+.geo-strip.manual   { border-color:rgba(160,160,0,.35);  color:#a0a000; background:rgba(160,160,0,.05) }
+.gtag     { display:inline-flex; align-items:center; gap:4px; margin-right:8px }
+.gtag.yes { color:var(--green) }
+.gtag.no  { color:var(--dim); text-decoration:line-through }
+
+/* ═══ ARRIVAL TRACKER ════════════════════════════════════════════ */
+.arrival-wrap { border:1px solid var(--bd); border-radius:6px; overflow:hidden; background:var(--bg1); flex-shrink:0 }
+.arrival-head {
+  padding:7px 12px; border-bottom:1px solid var(--bd);
+  display:flex; align-items:center; gap:8px; background:rgba(0,229,255,.03);
+}
+.arrival-head span { font-family:'Share Tech Mono',monospace; font-size:8px; letter-spacing:2px; color:var(--cyan) }
+.arrival-head .al  { margin-left:auto; font-family:'Share Tech Mono',monospace; font-size:9px; color:var(--dim) }
+.arrival-body { padding:12px }
+
+/* distance bar */
+.dbl { display:flex; justify-content:space-between; font-family:'Share Tech Mono',monospace; font-size:9px; color:var(--dim); letter-spacing:1px; margin-bottom:5px }
+.dbl .dv { color:var(--white); font-size:13px; font-family:'Orbitron',monospace; font-weight:700 }
+.dbt { width:100%; height:6px; background:var(--bd2); border-radius:3px; overflow:hidden; margin-bottom:10px }
+.dbf { height:100%; border-radius:3px; width:0%; background:var(--cyan); transition:width .8s ease, background .5s ease }
+.dbf.approach { background:var(--orange) }
+.dbf.final    { background:var(--yellow) }
+.dbf.arrived  { background:var(--green) }
+
+/* phases */
+.prow { display:flex; gap:5px; margin-bottom:10px }
+.ppip {
+  flex:1; padding:5px 2px; text-align:center; border:1px solid var(--bd); border-radius:3px;
+  font-family:'Share Tech Mono',monospace; font-size:7px; letter-spacing:1px; color:var(--dim); transition:all .3s;
+}
+.ppip.active.enroute  { border-color:var(--cyan);   color:var(--cyan);   background:var(--cdim) }
+.ppip.active.approach { border-color:var(--orange); color:var(--orange); background:var(--odim) }
+.ppip.active.final    { border-color:var(--yellow); color:var(--yellow); background:var(--ydim) }
+.ppip.active.arrived  { border-color:var(--green);  color:var(--green);  background:var(--gdim) }
+
+/* stats */
+.srow { display:grid; grid-template-columns:repeat(3,1fr); gap:1px; background:var(--bd); border-radius:3px; overflow:hidden }
+.sbox { background:var(--bg2); padding:7px 6px; text-align:center }
+.sv { font-family:'Orbitron',monospace; font-size:13px; font-weight:700; color:var(--white); line-height:1 }
+.sk { font-family:'Share Tech Mono',monospace; font-size:7px; color:var(--dim); letter-spacing:1px; margin-top:3px }
+
+/* arrived banner */
+.arrived-banner {
+  display:none; margin-top:10px; padding:12px; border-radius:4px; text-align:center;
+  border:1px solid var(--green); background:var(--gdim);
+  animation:pulseGreen 1.5s ease-in-out infinite;
+}
+.arrived-banner.show { display:block }
+@keyframes pulseGreen {
+  0%,100% { box-shadow:0 0 8px rgba(57,255,20,.3) }
+  50%      { box-shadow:0 0 22px rgba(57,255,20,.7) }
+}
+.ab-title { font-family:'Orbitron',monospace; font-size:15px; font-weight:900; color:var(--green); letter-spacing:3px }
+.ab-sub   { font-family:'Share Tech Mono',monospace; font-size:9px; color:var(--green); opacity:.7; letter-spacing:2px; margin-top:4px }
+
+/* gps badge in head */
+.gps-badge {
+  font-family:'Share Tech Mono',monospace; font-size:8px; padding:2px 6px; border-radius:2px; letter-spacing:1px;
+  border:1px solid var(--bd2); color:var(--dim);
+}
+.gps-badge.injected { border-color:var(--cyan); color:var(--cyan); background:var(--cdim) }
+.gps-badge.failed   { border-color:#5a2a00; color:#a06020 }
+.gps-badge.demo     { border-color:var(--bd); color:var(--dim) }
+
+.arrival-idle { padding:14px; text-align:center; font-family:'Share Tech Mono',monospace; font-size:9px; color:var(--dim); letter-spacing:2px; line-height:2 }
+
+/* ═══ CONTROLS (left col) ════════════════════════════════════════ */
+.cg { margin-bottom:14px }
+.cl {
+  font-family:'Share Tech Mono',monospace; font-size:9px; letter-spacing:2px;
+  color:var(--dim); text-transform:uppercase; margin-bottom:7px; display:block;
+}
+
+/* radius */
+.rrow  { display:flex; gap:4px }
+.rbtn  {
+  flex:1; padding:7px 2px; background:transparent; border:1px solid var(--bd2);
+  border-radius:4px; color:var(--dim); font-family:'Orbitron',monospace;
+  font-size:13px; font-weight:700; cursor:pointer; transition:all .18s; text-align:center; line-height:1;
+}
+.rbtn sub { display:block; font-size:7px; font-family:'Share Tech Mono',monospace; font-weight:400; margin-top:2px; letter-spacing:1px }
+.rbtn:hover,.rbtn.on { border-color:var(--cyan); color:var(--cyan); background:var(--cdim) }
+.rbtn.on { box-shadow:0 0 10px rgba(0,229,255,.15) }
+
+/* env selector */
+.env-grid { display:flex; flex-direction:column; gap:3px }
+.envbtn {
+  display:flex; align-items:center; gap:8px; padding:6px 9px;
+  border:1px solid var(--bd); border-radius:4px; cursor:pointer;
+  background:transparent; text-align:left; width:100%; transition:all .15s;
+}
+.envbtn:hover { border-color:var(--bd2); background:rgba(255,255,255,.02) }
+.envbtn.on    { border-color:var(--orange); background:var(--odim) }
+.envbtn .ei { font-size:15px; line-height:1; flex-shrink:0 }
+.envbtn .et { display:flex; flex-direction:column; gap:1px }
+.envbtn .en { font-size:12px; font-weight:600; color:var(--white); letter-spacing:.5px }
+.envbtn .es { font-family:'Share Tech Mono',monospace; font-size:7px; color:var(--dim); letter-spacing:1px }
+.envbtn.on .en { color:var(--orange) }
+
+.geo-bar {
+  margin-top:6px; padding:5px 8px; border:1px solid var(--bd); border-radius:4px;
+  font-family:'Share Tech Mono',monospace; font-size:8px; color:var(--dim);
+  display:flex; align-items:center; gap:5px; letter-spacing:.5px;
+}
+.geo-bar.active { border-color:rgba(38,166,154,.4); color:#26a69a; background:rgba(38,166,154,.06) }
+
+/* categories */
+.catgrid { display:grid; grid-template-columns:1fr 1fr; gap:3px }
+.catbtn {
+  display:flex; align-items:center; gap:6px; padding:6px 7px;
+  border:1px solid var(--bd); border-radius:4px; cursor:pointer; transition:all .15s; user-select:none;
+}
+.catbtn:hover { border-color:var(--bd2) }
+.catbtn.on    { border-color:var(--cyan); background:var(--cdim) }
+.catbtn.geo-locked { opacity:.3; cursor:not-allowed; border-style:dashed }
+.catbtn.geo-locked:hover { border-color:var(--bd) }
+.catbtn .ci  { font-size:14px; line-height:1 }
+.catbtn .cn  { font-size:12px; font-weight:600; letter-spacing:.5px }
+.catbtn .geo-tag { font-family:'Share Tech Mono',monospace; font-size:7px; color:var(--dim); margin-left:auto; letter-spacing:.5px }
+
+/* difficulty */
+input[type=range] {
+  -webkit-appearance:none; width:100%; height:3px; outline:none; border-radius:2px; cursor:pointer;
+  background:linear-gradient(90deg,var(--green) 0%,var(--yellow) 50%,var(--red) 100%);
+}
+input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance:none; width:13px; height:13px; border-radius:50%;
+  background:var(--bg0); border:2px solid var(--cyan); box-shadow:0 0 7px rgba(0,229,255,.5); cursor:pointer;
+}
+.drow { display:flex; justify-content:space-between; font-family:'Share Tech Mono',monospace; font-size:8px; color:var(--dim); margin-top:5px; letter-spacing:1px }
+
+/* generate */
+.genbtn {
+  width:100%; padding:11px; background:linear-gradient(135deg,rgba(0,229,255,.14),rgba(0,229,255,.05));
+  border:1px solid var(--cyan); border-radius:4px; color:var(--cyan);
+  font-family:'Orbitron',monospace; font-size:11px; font-weight:700; letter-spacing:3px;
+  cursor:pointer; transition:all .22s; position:relative; overflow:hidden; text-transform:uppercase;
+}
+.genbtn::after {
+  content:''; position:absolute; top:0; left:-120%; width:80%; height:100%;
+  background:linear-gradient(90deg,transparent,rgba(0,229,255,.2),transparent); transition:left .45s;
+}
+.genbtn:hover::after { left:130% }
+.genbtn:hover { background:rgba(0,229,255,.18); box-shadow:0 0 20px rgba(0,229,255,.22) }
+.genbtn:disabled { opacity:.4; cursor:not-allowed }
+
+/* position box */
+.posbox { font-family:'Share Tech Mono',monospace; font-size:9px; border:1px solid var(--bd); border-radius:4px; overflow:hidden }
+.posrow { display:flex; align-items:center; padding:5px 9px; border-bottom:1px solid var(--bd); gap:8px }
+.posrow:last-child { border-bottom:none }
+.pk { color:var(--dim); width:30px; flex-shrink:0; letter-spacing:1px }
+.pv { color:var(--cyan); letter-spacing:.5px }
+.rebtn {
+  width:100%; margin-top:8px; padding:5px; background:transparent;
+  border:1px solid var(--bd2); border-radius:3px; color:var(--dim);
+  font-family:'Share Tech Mono',monospace; font-size:8px; letter-spacing:1px;
+  cursor:pointer; transition:all .18s;
+}
+.rebtn:hover { border-color:var(--cyan); color:var(--cyan); background:var(--cdim) }
+
+/* ═══ RESPONSIVE ════════════════════════════════════════════════
+   < 1100px  : right col becomes tabs inside center col
+   < 700px   : single column stack
+═════════════════════════════════════════════════════════════════ */
+@media (max-width: 1099px) {
+  .body {
+    grid-template-columns: 260px 1fr;
+    grid-template-rows: 1fr;
+  }
+
+  /* right col moves inside center area */
+  .col.right {
+    grid-column: 2;
+    grid-row: 1;
+    border-right: none;
+    border-left: 1px solid var(--bd);
+    padding: 0;
+    overflow: visible;
+  }
+
+  /* tab nav visible */
+  .tab-nav {
+    display: flex;
+    border-bottom: 1px solid var(--bd);
+    background: var(--bg1);
+  }
+  .tab-nav button {
+    flex: 1; padding: 8px 4px;
+    background: transparent; border: none; border-bottom: 2px solid transparent;
+    font-family: 'Share Tech Mono', monospace; font-size: 9px; letter-spacing: 2px;
+    color: var(--dim); cursor: pointer; transition: all .18s; text-transform: uppercase;
+  }
+  .tab-nav button.active { color: var(--cyan); border-bottom-color: var(--cyan) }
+  .tab-nav button:hover  { color: var(--txt) }
+
+  .tab-pane { padding: 14px 12px }
+  .tab-pane.active { display: block }
+}
+
+@media (max-width: 699px) {
+  .body {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto;
+  }
+  .col { border-right: none; border-bottom: 1px solid var(--bd) }
+  .col:last-child { border-bottom: none }
+  .col.right { grid-column: 1; border-left: none }
+  .tb-sub { display: none }
+  .mc-meta { grid-template-columns: repeat(2,1fr) }
+}
+</style>
+</head>
+<body>
+<div class="app">
+
+<!-- ══ TOPBAR ══════════════════════════════════════════════════ -->
+<header class="topbar">
+  <div class="logo">🚁 <em>Heli</em> Mission</div>
+  <div class="tb-r">
+    <div class="badge geo-none"  id="geoBadge"><span class="dot"></span><span id="geoText">GEO —</span></div>
+    <div class="badge wx-fake"   id="wxBadge"> <span class="dot"></span><span id="wxText">WX SIM</span></div>
+    <div class="badge demo-sim"  id="simBadge"><span class="dot"></span><span id="simText">DEMO</span></div>
+  </div>
+</header>
+
+<div class="body">
+
+  <!-- ══ LEFT — CONTROLS ════════════════════════════════════════ -->
+  <div class="col left">
+    <div class="sh">Parameters</div>
+
+    <!-- Radius -->
+    <div class="cg">
+      <span class="cl">Operating radius</span>
+      <div class="rrow">
+        <button class="rbtn on" data-nm="20">20<sub>NM</sub></button>
+        <button class="rbtn"    data-nm="50">50<sub>NM</sub></button>
+        <button class="rbtn"    data-nm="80">80<sub>NM</sub></button>
+      </div>
+    </div>
+
+    <!-- Environment — Option A -->
+    <div class="cg">
+      <span class="cl">Environment <span style="color:var(--orange);font-size:8px">— Option A</span></span>
+      <div class="env-grid">
+        <button class="envbtn on" data-env="mountain"><span class="ei">⛰️</span><div class="et"><span class="en">Mountain / Alpine</span><span class="es">No water bodies</span></div></button>
+        <button class="envbtn"    data-env="forest">  <span class="ei">🌲</span><div class="et"><span class="en">Forest / Rural</span>   <span class="es">Water + forest</span></div></button>
+        <button class="envbtn"    data-env="coastal"> <span class="ei">🌊</span><div class="et"><span class="en">Coastal / Maritime</span><span class="es">Sea + coastline</span></div></button>
+        <button class="envbtn"    data-env="plain">   <span class="ei">🏙️</span><div class="et"><span class="en">Plain / Urban</span>    <span class="es">No geo features</span></div></button>
+        <button class="envbtn"    data-env="mixed">   <span class="ei">🗺️</span><div class="et"><span class="en">Mixed</span>            <span class="es">Water + forest</span></div></button>
+      </div>
+      <div class="geo-bar" id="geoBar">
+        <span>📡</span>
+        <span id="geoBarTxt">Auto-detection runs on generate</span>
+      </div>
+    </div>
+
+    <!-- Mission types -->
+    <div class="cg">
+      <span class="cl">Mission types</span>
+      <div class="catgrid">
+        <div class="catbtn on" data-cat="MEDEVAC">     <span class="ci">🏥</span><span class="cn">MEDEVAC</span></div>
+        <div class="catbtn on" data-cat="SAR">         <span class="ci">🔍</span><span class="cn">SAR</span></div>
+        <div class="catbtn on" data-cat="CARGO">       <span class="ci">📦</span><span class="cn">CARGO</span></div>
+        <div class="catbtn on" data-cat="SLING">       <span class="ci">🏗️</span><span class="cn">SLING</span></div>
+        <div class="catbtn on" data-cat="FIREFIGHTING"><span class="ci">🔥</span><span class="cn">FIRE</span><span class="geo-tag">💧/🌲</span></div>
+        <div class="catbtn on" data-cat="VIP">         <span class="ci">👥</span><span class="cn">VIP</span></div>
+      </div>
+    </div>
+
+    <!-- Difficulty -->
+    <div class="cg">
+      <span class="cl">Difficulty</span>
+      <input type="range" id="diff" min="1" max="3" step="1" value="2">
+      <div class="drow"><span>EASY</span><span>NORMAL</span><span>HARD</span></div>
+    </div>
+
+    <button class="genbtn" id="genBtn">⚡ GENERATE MISSION</button>
+
+    <!-- Position -->
+    <div style="margin-top:16px">
+      <div class="sh" style="margin-bottom:9px">Live position</div>
+      <div class="posbox">
+        <div class="posrow"><span class="pk">LAT</span><span class="pv" id="pLat">—</span></div>
+        <div class="posrow"><span class="pk">LON</span><span class="pv" id="pLon">—</span></div>
+        <div class="posrow"><span class="pk">ALT</span><span class="pv" id="pAlt">—</span></div>
+      </div>
+      <button class="rebtn" id="rebtn">↺ RECONNECT SIMCONNECT</button>
+    </div>
+  </div><!-- /left -->
+
+  <!-- ══ CENTER — RADAR + CARD ══════════════════════════════════ -->
+  <div class="ccol">
+
+    <!-- Radar -->
+    <div class="radar-wrap">
+      <div class="rh">
+        <div style="width:5px;height:5px;border-radius:50%;background:var(--green);box-shadow:0 0 6px var(--green)"></div>
+        <span>TACTICAL RADAR</span>
+        <span class="rl" id="rlbl">RADIUS: 20 NM</span>
+      </div>
+      <div class="cw"><canvas id="rc"></canvas></div>
+    </div>
+
+    <!-- Mission card -->
+    <div class="mcard">
+      <div class="mc-empty" id="mcEmpty">// STANDBY — CONFIGURE AND PRESS GENERATE //</div>
+      <div class="mc-body" id="mcBody">
+        <div class="mc-top">
+          <div class="mc-ico" id="mcIco">🏥</div>
+          <div>
+            <div class="mc-title" id="mcTitle">—</div>
+            <div class="mc-sub"   id="mcSub">—</div>
+          </div>
+        </div>
+        <div class="mc-meta">
+          <div class="mm"><div class="mmv" id="mmDist">—</div><div class="mmk">NM DIST</div></div>
+          <div class="mm"><div class="mmv" id="mmHdg">—</div> <div class="mmk">° HDG</div></div>
+          <div class="mm"><div class="mmv" id="mmAlt">—</div> <div class="mmk">FT ALT</div></div>
+          <div class="mm"><div class="mmv" id="mmDiff">—</div><div class="mmk">DIFF</div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Arrival tracker -->
+    <div class="arrival-wrap" id="arrivalWrap">
+      <div class="arrival-head">
+        <div style="width:5px;height:5px;border-radius:50%;background:var(--orange);box-shadow:0 0 6px var(--orange)"></div>
+        <span>ARRIVAL TRACKER</span>
+        <span class="gps-badge demo" id="gpsBadge">GPS —</span>
+        <span class="al" id="arrivalPhaseLabel">—</span>
+      </div>
+      <div class="arrival-idle" id="arrivalIdle">// GENERATE A MISSION TO START TRACKING //</div>
+      <div class="arrival-body" id="arrivalBody" style="display:none">
+        <div class="dbl"><span>DISTANCE TO DESTINATION</span><span class="dv" id="distVal">—</span></div>
+        <div class="dbt"><div class="dbf" id="distBar"></div></div>
+        <div class="prow">
+          <div class="ppip" id="pip-enroute">EN ROUTE</div>
+          <div class="ppip" id="pip-approach">APPROACH</div>
+          <div class="ppip" id="pip-final">FINAL</div>
+          <div class="ppip" id="pip-arrived">ARRIVED</div>
+        </div>
+        <div class="srow">
+          <div class="sbox"><div class="sv" id="statDist">—</div><div class="sk">NM DIST</div></div>
+          <div class="sbox"><div class="sv" id="statAlt">—</div> <div class="sk">FT ALT</div></div>
+          <div class="sbox"><div class="sv" id="statSpd">—</div> <div class="sk">KT GND</div></div>
+        </div>
+        <div class="arrived-banner" id="arrivedBanner">
+          <div class="ab-title">✓ DESTINATION REACHED</div>
+          <div class="ab-sub">MISSION COMPLETE — WELL DONE</div>
+        </div>
+      </div>
+    </div>
+
+  </div><!-- /ccol -->
+
+  <!-- ══ RIGHT — BRIEFING (tabs on small screens) ═══════════════ -->
+  <div class="col right">
+
+    <!-- Tab nav (hidden on wide screens) -->
+    <div class="tab-nav">
+      <button class="active" data-tab="briefing">Briefing</button>
+      <button data-tab="weather">Weather</button>
+      <button data-tab="waypoints">Waypoints</button>
+    </div>
+
+    <!-- Tab: Briefing -->
+    <div class="tab-pane active" id="tab-briefing">
+      <div class="sh">Mission Briefing</div>
+      <div class="bdesc empty" id="bdesc">No active mission. Press GENERATE.</div>
+      <div class="sh" style="margin-top:14px">Objectives</div>
+      <ul class="objlist" id="objlist">
+        <li class="objli"><span class="onum">—</span><span style="color:var(--dim);font-size:11px;font-style:italic">Awaiting mission</span></li>
+      </ul>
+    </div>
+
+    <!-- Tab: Weather -->
+    <div class="tab-pane" id="tab-weather">
+      <div class="sh">Weather Conditions</div>
+      <div class="wx-src fake" id="wxSrc">⚠️ SIMULATED — NOT FROM MSFS</div>
+      <div class="condgrid" id="condgrid">
+        <div class="cpill">—</div><div class="cpill">—</div>
+        <div class="cpill">—</div><div class="cpill">—</div>
+      </div>
+      <div class="geo-strip" id="geoStrip"></div>
+    </div>
+
+    <!-- Tab: Waypoints -->
+    <div class="tab-pane" id="tab-waypoints">
+      <div class="sh">Waypoints</div>
+      <div class="posbox">
+        <div class="posrow"><span class="pk">BASE</span><span class="pv" id="wpBase">—</span></div>
+        <div class="posrow"><span class="pk">DEST</span><span class="pv" id="wpDest">—</span></div>
+        <div class="posrow"><span class="pk">HDG</span> <span class="pv" id="wpHdg">—</span></div>
+        <div class="posrow"><span class="pk">DIST</span><span class="pv" id="wpDist">—</span></div>
+      </div>
+    </div>
+
+  </div><!-- /right -->
+
+</div><!-- /body -->
+</div><!-- /app -->
+
+<script>
+// ═══════════════════════════════════════════════════════════════
+const API = "http://localhost:5000";
+let state = { nm: 20, mission: null };
+
+// ─── TABS ─────────────────────────────────────────────────────
+document.querySelectorAll(".tab-nav button").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab-nav button").forEach(b => b.classList.remove("active"));
+    document.querySelectorAll(".tab-pane").forEach(p => p.classList.remove("active"));
+    btn.classList.add("active");
+    document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
+  });
+});
+
+// ─── RADAR ────────────────────────────────────────────────────
+const canvas = document.getElementById("rc");
+const ctx    = canvas.getContext("2d");
+
+function resizeCanvas() {
+  const s = canvas.parentElement.clientWidth;
+  canvas.width = canvas.height = s;
+}
+
+function drawRadar() {
+  const W=canvas.width, H=canvas.height, cx=W/2, cy=H/2;
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle="#060d18"; ctx.fillRect(0,0,W,H);
+  const R=Math.min(W,H)*.45;
+
+  [{nm:20,f:.333},{nm:50,f:.666},{nm:80,f:1}].forEach(r=>{
+    const on=r.nm===state.nm;
+    ctx.beginPath(); ctx.arc(cx,cy,R*r.f,0,Math.PI*2);
+    ctx.strokeStyle=on?"rgba(0,229,255,.45)":"rgba(0,229,255,.09)";
+    ctx.lineWidth=on?1.5:1; ctx.setLineDash([4,4]); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle="rgba(0,229,255,.3)";
+    ctx.font=`${Math.max(8,W*.024)}px Share Tech Mono,monospace`;
+    ctx.fillText(r.nm+"NM", cx+R*r.f-28, cy-4);
+  });
+
+  ctx.strokeStyle="rgba(0,229,255,.09)"; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(cx,5); ctx.lineTo(cx,H-5); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(5,cy); ctx.lineTo(W-5,cy); ctx.stroke();
+
+  ctx.fillStyle="rgba(0,229,255,.4)";
+  ctx.font=`bold ${Math.max(10,W*.03)}px Orbitron,monospace`;
+  ctx.textAlign="center"; ctx.fillText("N",cx,14); ctx.textAlign="left";
+
+  const ang=((Date.now()%4000)/4000)*Math.PI*2-Math.PI/2;
+  ctx.save(); ctx.translate(cx,cy); ctx.rotate(ang);
+  const g=ctx.createLinearGradient(0,0,R,0);
+  g.addColorStop(0,"rgba(0,229,255,0)"); g.addColorStop(.65,"rgba(0,229,255,.05)"); g.addColorStop(1,"rgba(0,229,255,.2)");
+  ctx.beginPath(); ctx.moveTo(0,0); ctx.arc(0,0,R,-.35,.35); ctx.closePath();
+  ctx.fillStyle=g; ctx.fill();
+  ctx.strokeStyle="rgba(0,229,255,.55)"; ctx.lineWidth=1.5;
+  ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(R,0); ctx.stroke();
+  ctx.restore();
+
+  ctx.beginPath(); ctx.arc(cx,cy,4,0,Math.PI*2);
+  ctx.fillStyle="#00e5ff"; ctx.shadowColor="#00e5ff"; ctx.shadowBlur=10; ctx.fill(); ctx.shadowBlur=0;
+
+  if (state.mission) {
+    const {heading_mag:hdg, distance_nm:dist} = state.mission.nav;
+    const frac=Math.min(dist/state.nm,1), r=(hdg-90)*Math.PI/180;
+    const bx=cx+R*frac*Math.cos(r), by=cy+R*frac*Math.sin(r);
+    ctx.beginPath(); ctx.moveTo(cx,cy); ctx.lineTo(bx,by);
+    ctx.strokeStyle="rgba(255,107,32,.3)"; ctx.lineWidth=1; ctx.setLineDash([4,4]); ctx.stroke(); ctx.setLineDash([]);
+    for(let i=1;i<=4;i++){
+      const tf=(R*frac)*(i/4);
+      ctx.beginPath(); ctx.arc(cx+tf*Math.cos(r),cy+tf*Math.sin(r),1.5,0,Math.PI*2);
+      ctx.fillStyle=`rgba(255,107,32,${i*.07})`; ctx.fill();
+    }
+    ctx.beginPath(); ctx.arc(bx,by,7,0,Math.PI*2); ctx.fillStyle="rgba(255,107,32,.1)"; ctx.fill();
+    ctx.beginPath(); ctx.arc(bx,by,3.5,0,Math.PI*2);
+    ctx.fillStyle="#ff6b20"; ctx.shadowColor="#ff6b20"; ctx.shadowBlur=9; ctx.fill(); ctx.shadowBlur=0;
+    ctx.fillStyle="rgba(255,107,32,.75)";
+    ctx.font=`${Math.max(8,W*.024)}px Share Tech Mono,monospace`;
+    ctx.fillText(`${hdg}°`,bx+9,by-5);
+  }
+  requestAnimationFrame(drawRadar);
+}
+
+// ─── HELPERS ──────────────────────────────────────────────────
+const p2 = n => String(Math.floor(Math.abs(n))).padStart(2,"0");
+function fmtCoord(lat,lon){
+  const laM=((Math.abs(lat)%1)*60).toFixed(3), loM=((Math.abs(lon)%1)*60).toFixed(3);
+  return `${lat>=0?"N":"S"}${p2(lat)}°${laM}' ${lon>=0?"E":"W"}${p2(lon)}°${loM}'`;
+}
+
+function setSimBadge(state){
+  const b=document.getElementById("simBadge"), t=document.getElementById("simText");
+  if(state==="CONNECTED_OK"){
+    b.className="badge live-sim"; t.textContent="MSFS LIVE";
+  } else if(state==="SIM_NOT_READY"){
+    b.className="badge not-ready-sim"; t.textContent="LOAD A FLIGHT";
+  } else {
+    b.className="badge demo-sim"; t.textContent="DEMO";
+  }
+}
+function setWxBadge(live){
+  const b=document.getElementById("wxBadge"), t=document.getElementById("wxText");
+  b.className="badge "+(live?"wx-live":"wx-fake"); t.textContent=live?"WX LIVE":"WX SIM";
+  document.getElementById("wxSrc").className="wx-src "+(live?"live":"fake");
+  document.getElementById("wxSrc").textContent=live?"✓ LIVE WEATHER FROM MSFS":"⚠️ SIMULATED — NOT FROM MSFS";
+}
+function setGeoBadge(source){
+  const b=document.getElementById("geoBadge"), t=document.getElementById("geoText");
+  if(source==="overpass"){ b.className="badge geo-auto";   t.textContent="GEO AUTO"; }
+  else if(source==="manual"){ b.className="badge geo-manual"; t.textContent="GEO MANUAL"; }
+  else { b.className="badge geo-none"; t.textContent="GEO —"; }
+}
+
+// ─── POLL STATUS ──────────────────────────────────────────────
+async function pollStatus(){
+  try{
+    const d=await(await fetch(`${API}/status`,{signal:AbortSignal.timeout(2000)})).json();
+    setSimBadge(d.sim_state);
+    const p=d.position;
+    document.getElementById("pLat").textContent=fmtCoord(p.lat,0).split(" ")[0];
+    document.getElementById("pLon").textContent=fmtCoord(0,p.lon).split(" ")[1];
+    document.getElementById("pAlt").textContent=Math.round(p.alt_ft)+" FT";
+    // Indiquer visuellement si la position est réelle ou démo
+    const posColor = p.source==="simconnect" ? "var(--cyan)" : "var(--yellow)";
+    ["pLat","pLon","pAlt"].forEach(id=>document.getElementById(id).style.color=posColor);
+  }catch(e){ setSimBadge(false); }
+}
+setInterval(pollStatus,3000); pollStatus();
+
+// ─── GENERATE ─────────────────────────────────────────────────
+async function generate(){
+  const btn=document.getElementById("genBtn");
+  btn.disabled=true; btn.textContent="⏳ GENERATING...";
+
+  // Repeated params — avoids URL encoding issues with commas
+  const catParams=[...document.querySelectorAll(".catbtn.on")]
+    .map(el=>"cat="+el.dataset.cat).join("&");
+  const diff=document.getElementById("diff").value;
+  const env =document.querySelector(".envbtn.on")?.dataset.env||"mountain";
+  const url =`${API}/generate?radius=${state.nm}&${catParams}&diff=${diff}&env=${env}`;
+
+  try{
+    const d=await(await fetch(url,{signal:AbortSignal.timeout(4000)})).json();
+    if(d.status==="ok") applyMission(d);
+  }catch(e){ applyDemoMission(); }
+  finally{
+    btn.disabled=false; btn.textContent="⚡ GENERATE MISSION";
+  }
+}
+
+// ─── APPLY MISSION ────────────────────────────────────────────
+function applyMission(d){
+  state.mission=d;
+  setSimBadge(d.sim_state||( d.sim_connected ? "CONNECTED_OK" : "DISCONNECTED"));
+  setWxBadge(d.conditions.is_live);
+  setGeoBadge(d.geo?.source);
+
+  document.getElementById("mcEmpty").style.display="none";
+  const mb=document.getElementById("mcBody");
+  mb.classList.remove("show"); void mb.offsetWidth; mb.classList.add("show");
+
+  const m=d.mission;
+  document.getElementById("mcIco").textContent   = m.icon;
+  document.getElementById("mcTitle").textContent = m.title;
+  document.getElementById("mcSub").textContent   = m.subtitle;
+  document.getElementById("mmDist").textContent  = d.nav.distance_nm;
+  document.getElementById("mmHdg").textContent   = d.nav.heading_mag;
+  document.getElementById("mmAlt").textContent   = (d.destination.alt_ft).toLocaleString();
+  document.getElementById("mmDiff").textContent  = ["","★","★★","★★★"][m.difficulty]||"★★";
+  document.getElementById("rlbl").textContent    = `RADIUS: ${d.radius_nm} NM`;
+
+  // GPS badge
+  const gpsBadge = document.getElementById("gpsBadge");
+  if (!d.sim_connected) {
+    gpsBadge.className = "gps-badge demo"; gpsBadge.textContent = "GPS DEMO";
+  } else if (d.gps_injected) {
+    gpsBadge.className = "gps-badge injected"; gpsBadge.textContent = "GPS ✓";
+  } else {
+    gpsBadge.className = "gps-badge failed"; gpsBadge.textContent = "GPS ✗";
+  }
+
+  // Démarrer le tracking d'arrivée
+  startProgressTracking(d.radius_nm);
+
+  const bd=document.getElementById("bdesc");
+  bd.textContent=m.description; bd.classList.remove("empty");
+
+  document.getElementById("objlist").innerHTML=m.objectives
+    .map((o,i)=>`<li class="objli"><span class="onum">${String(i+1).padStart(2,"0")}.</span>${o}</li>`)
+    .join("");
+
+  const c=d.conditions;
+  document.getElementById("condgrid").innerHTML=[
+    `<div class="cpill wx">${c.weather.icon} ${c.weather.label}</div>`,
+    `<div class="cpill wind">💨 ${c.wind.kt}KT ${c.wind.dir!=="---"?c.wind.dir+"°":""}</div>`,
+    `<div class="cpill time">${c.time.icon} ${c.time.utc}</div>`,
+    `<div class="cpill vis">👁 ${c.visibility}</div>`,
+  ].join("");
+
+  document.getElementById("wpBase").textContent = fmtCoord(d.base.lat,d.base.lon);
+  document.getElementById("wpDest").textContent = fmtCoord(d.destination.lat,d.destination.lon);
+  document.getElementById("wpHdg").textContent  = `${d.nav.heading_mag}° MAG`;
+  document.getElementById("wpDist").textContent = `${d.nav.distance_nm} NM`;
+
+  // Geo strip
+  const geo=d.geo||{}, f=geo.features||{};
+  const strip=document.getElementById("geoStrip");
+  if(geo.source && geo.source!=="none"){
+    strip.style.display="block";
+    strip.className="geo-strip "+(geo.source==="overpass"?"overpass":"manual");
+    const src=geo.source==="overpass"?"📡 Overpass (auto)":"🗺️ Manual: "+geo.env_label;
+    strip.innerHTML=`<strong style="color:inherit">${src}</strong><br>
+      <span class="gtag ${f.has_water?"yes":"no"}">💧 Water</span>
+      <span class="gtag ${f.has_forest?"yes":"no"}">🌲 Forest</span>
+      <span class="gtag ${f.has_coast?"yes":"no"}">🌊 Coast</span>`;
+
+    // Lock firefighting button if no water/forest
+    const ff=document.querySelector('.catbtn[data-cat="FIREFIGHTING"]');
+    if(ff){ const ok=f.has_water||f.has_forest; ff.classList.toggle("geo-locked",!ok); }
+  } else { strip.style.display="none"; }
+
+  // Geo bar
+  const bar=document.getElementById("geoBar"), bt=document.getElementById("geoBarTxt");
+  if(geo.source==="overpass"){ bar.className="geo-bar active"; bt.textContent="Overpass auto-detection active"; }
+  else if(geo.source==="manual"){ bar.className="geo-bar"; bt.textContent=`Manual env (Overpass unavailable)`; }
+
+  // Auto-switch to Weather tab on small screen after generate
+  if(window.innerWidth<1100){
+    // stay on current tab — don't force switch
+  }
+}
+
+// ─── DEMO FALLBACK ────────────────────────────────────────────
+const ENV_GEO={
+  mountain:{has_water:false,has_forest:true, has_coast:false},
+  forest:  {has_water:true, has_forest:true, has_coast:false},
+  coastal: {has_water:true, has_forest:false,has_coast:true},
+  plain:   {has_water:false,has_forest:false,has_coast:false},
+  mixed:   {has_water:true, has_forest:true, has_coast:false},
+};
+const DEMO_M={
+  MEDEVAC:     {icon:"🏥",title:"TRAUMATIC EVACUATION",   sub:"CODE RED // LIFE-THREATENING",
+    desc:"Hiker fell in steep unreachable terrain. Improvised LZ, sloped ground.",
+    obj:["Locate marked LZ","Land on slope < 10°","Transport in < 15 min","Set down at hospital emergency entrance"]},
+  SAR:         {icon:"🔍",title:"MISSING PERSON — MOUNTAIN",sub:"SAR // ALPINE ZONE",
+    desc:"Hiker failed to return to refuge. Last GPS in forested area at 1800m.",
+    obj:["Fly to last known GPS","Execute creeping-line SAR","Report on radio ch.16","Coordinate with ground teams"]},
+  CARGO:       {icon:"📦",title:"ALPINE RESUPPLY",          sub:"CARGO // HIGH-ALTITUDE",
+    desc:"Mountain refuge resupply before winter closure. 320 kg. Narrow LZ.",
+    obj:["Load at logistics base","Navigate to refuge","Precise approach on LZ < 15m","Return empty"]},
+  SLING:       {icon:"🏗️",title:"HIGH-ALTITUDE CONSTRUCTION",sub:"SLING LOAD // PRECISION",
+    desc:"800 kg sling load to inaccessible mountain site. Power lines nearby.",
+    obj:["Hook sling (stable hover)","Limit oscillation < 5°","Set on footing","Confirm LZ clear"]},
+  FIREFIGHTING:{icon:"🔥",title:"WATER BOMBER",              sub:"FIRE SUPPRESSION",
+    desc:"Forest fire spreading. 700L bambi bucket. Smoke below 300 ft.",
+    obj:["Refill at water source (5m hover)","Transit to fire front","Release water on active edge","3 rotations minimum"]},
+  VIP:         {icon:"👥",title:"EXECUTIVE TRANSFER",        sub:"VIP // CONFIDENTIAL",
+    desc:"Government official transport between secured sites. Restricted corridor.",
+    obj:["Depart secured pad A","Follow assigned corridor","Arrive on time","No restricted area overflight"]},
+};
+const DWX=[{label:"CAVU",icon:"☀️"},{label:"FEW 030",icon:"⛅"},{label:"OVC 008",icon:"☁️"},{label:"RAIN -RA",icon:"🌧️"}];
+const DWD=[{kt:0,dir:"---"},{kt:12,dir:"270"},{kt:22,dir:"220"},{kt:30,dir:"310"}];
+const DTM=[{utc:"06:00Z",icon:"🌅"},{utc:"10:00Z",icon:"☀️"},{utc:"15:00Z",icon:"🌞"},{utc:"22:00Z",icon:"🌙"}];
+const DVI=["VIS > 10 KM","VIS 5 KM","VIS 2 KM","VIS 800 M"];
+const rnd=a=>a[Math.floor(Math.random()*a.length)];
+const rndI=(a,b)=>Math.floor(Math.random()*(b-a+1))+a;
+const GEO_REQ={MEDEVAC:null,SAR:null,CARGO:null,SLING:null,VIP:null,FIREFIGHTING:"water_or_forest"};
+
+function applyDemoMission(){
+  const activeCats=[...document.querySelectorAll(".catbtn.on")].map(el=>el.dataset.cat);
+  const envKey=document.querySelector(".envbtn.on")?.dataset.env||"mountain";
+  const geo=ENV_GEO[envKey]||{};
+  const valid=activeCats.filter(c=>{
+    const req=GEO_REQ[c]; if(!req) return true;
+    if(req==="water_or_forest") return geo.has_water||geo.has_forest;
+    return true;
+  });
+  const cats=valid.length?valid:activeCats.filter(c=>!GEO_REQ[c]);
+  const cat=rnd(cats.length?cats:activeCats), md=DEMO_M[cat];
+  const hdg=rndI(0,359), dist=rndI(Math.max(5,state.nm/3),state.nm);
+  const bLat=46.95, bLon=7.44;
+  const dLat=bLat+(dist/60)*Math.cos(hdg*Math.PI/180);
+  const dLon=bLon+(dist/60)*Math.sin(hdg*Math.PI/180)/Math.cos(bLat*Math.PI/180);
+  const diff=parseInt(document.getElementById("diff").value);
+  applyMission({
+    status:"ok",sim_connected:false,sim_mode:"demo",
+    base:{lat:bLat,lon:bLon,alt_ft:1800},
+    destination:{lat:dLat,lon:dLon,alt_ft:rndI(500,3500)},
+    nav:{heading_mag:hdg,distance_nm:dist},
+    mission:{category:cat,icon:md.icon,title:md.title,subtitle:md.sub,
+      description:md.desc,objectives:md.obj,difficulty:diff},
+    conditions:{is_live:false,weather:rnd(DWX),wind:rnd(DWD),time:rnd(DTM),visibility:rnd(DVI)},
+    geo:{source:"manual",features:geo,env_label:envKey},
+    radius_nm:state.nm,
+  });
+}
+
+// ─── EVENTS ───────────────────────────────────────────────────
+document.querySelectorAll(".rbtn").forEach(b=>b.addEventListener("click",()=>{
+  document.querySelectorAll(".rbtn").forEach(x=>x.classList.remove("on"));
+  b.classList.add("on"); state.nm=parseInt(b.dataset.nm);
+  document.getElementById("rlbl").textContent=`RADIUS: ${state.nm} NM`;
+}));
+document.querySelectorAll(".envbtn").forEach(b=>b.addEventListener("click",()=>{
+  document.querySelectorAll(".envbtn").forEach(x=>x.classList.remove("on")); b.classList.add("on");
+}));
+document.querySelectorAll(".catbtn").forEach(el=>el.addEventListener("click",()=>{
+  if(!el.classList.contains("geo-locked")) el.classList.toggle("on");
+}));
+document.getElementById("genBtn").addEventListener("click",generate);
+document.getElementById("rebtn").addEventListener("click",async()=>{
+  try{ await fetch(`${API}/reconnect`,{signal:AbortSignal.timeout(2000)}); setTimeout(pollStatus,1200); }catch(e){}
+});
+
+// ─── ARRIVAL TRACKER ──────────────────────────────────────────
+// Polling toutes les 2s sur /progress quand une mission est active
+let _progressInterval = null;
+let _missionRadius    = 20;   // NM — pour calibrer la barre de distance
+
+function startProgressTracking(radiusNm) {
+  _missionRadius = radiusNm;
+  if (_progressInterval) clearInterval(_progressInterval);
+  document.getElementById("arrivalIdle").style.display  = "none";
+  document.getElementById("arrivalBody").style.display  = "block";
+  document.getElementById("arrivedBanner").classList.remove("show");
+  _progressInterval = setInterval(pollProgress, 2000);
+  pollProgress();   // appel immédiat
+}
+
+async function pollProgress() {
+  try {
+    const d = await (await fetch(`${API}/progress`, {signal: AbortSignal.timeout(2000)})).json();
+    if (d.status !== "ok") return;
+    updateArrivalWidget(d);
+  } catch(e) {
+    // Serveur absent ou pas de waypoint actif — on met à jour en mode démo
+    updateArrivalWidgetDemo();
+  }
+}
+
+function updateArrivalWidget(d) {
+  const { distance_nm, altitude_ft, speed_kt, arrived, approach_phase } = d;
+
+  // Barre de distance : 100% = départ (radius_nm), 0% = arrivée
+  const pct = Math.max(0, Math.min(100, (1 - distance_nm / _missionRadius) * 100));
+  const bar = document.getElementById("distBar");
+  bar.style.width = pct + "%";
+  bar.className   = "dbf " + approach_phase;
+
+  document.getElementById("distVal").textContent  = distance_nm.toFixed(1) + " NM";
+  document.getElementById("statDist").textContent = distance_nm.toFixed(1);
+  document.getElementById("statAlt").textContent  = Math.round(altitude_ft).toLocaleString();
+  document.getElementById("statSpd").textContent  = Math.round(speed_kt);
+
+  // Phase pills
+  ["enroute","approach","final","arrived"].forEach(ph => {
+    const el = document.getElementById("pip-"+ph);
+    el.className = "ppip" + (ph === approach_phase ? " active "+approach_phase : "");
+  });
+
+  // Label dans le header
+  const phaseLabels = {enroute:"EN ROUTE", approach:"APPROACH", final:"FINAL", arrived:"ARRIVED"};
+  document.getElementById("arrivalPhaseLabel").textContent = phaseLabels[approach_phase] || "—";
+
+  // Banner d'arrivée
+  if (arrived) {
+    document.getElementById("arrivedBanner").classList.add("show");
+    if (_progressInterval) { clearInterval(_progressInterval); _progressInterval = null; }
+  }
+}
+
+function updateArrivalWidgetDemo() {
+  // Mode démo — pas de données réelles, on affiche juste —
+  document.getElementById("distVal").textContent  = "— NM";
+  document.getElementById("statDist").textContent = "—";
+  document.getElementById("statAlt").textContent  = "—";
+  document.getElementById("statSpd").textContent  = "—";
+}
+
+// ─── INIT ──────────────────────────────────────────────────────
+resizeCanvas(); window.addEventListener("resize",resizeCanvas);
+requestAnimationFrame(drawRadar);
+</script>
+</body>
+</html>
